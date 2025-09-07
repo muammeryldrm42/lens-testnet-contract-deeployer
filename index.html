@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Lens Testnet • Basit Deployer (Lokal Solc)</title>
+
+  <!-- ethers v6 (UMD) -->
+  <script src="https://unpkg.com/ethers@6.13.2/dist/ethers.umd.min.js"></script>
+
+  <!-- ÖNEMLİ: Derleyici DOSYASINI AYNI KLASÖRE KOY (solc.min.js) -->
+  <script src="./solc.min.js"></script>
+
+  <style>
+    body{margin:0;background:#0a0f14;color:#e9f2ff;font:15px/1.5 system-ui,Segoe UI,Roboto,Arial;padding:24px}
+    h1{margin:0 0 12px;font-size:22px}
+    .btn{background:#152232;border:1px solid #213147;color:#e9f2ff;padding:10px 14px;border-radius:10px;cursor:pointer}
+    .btn.acc{background:rgba(126,231,135,.1);border-color:#3b6d4f;color:#bdf8d0}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+    .card{background:#101722;border:1px solid #213147;border-radius:14px;padding:14px}
+    label{display:block;font-size:12px;color:#9bb1cf;margin:8px 0 4px}
+    input{width:100%;background:#0b1420;color:#e9f2ff;border:1px solid #213147;border-radius:10px;padding:10px 12px}
+    .pill{display:inline-flex;gap:6px;align-items:center;padding:6px 10px;border-radius:999px;border:1px solid #213147;background:#0b1420}
+    .log{height:200px;overflow:auto;background:#08101a;border:1px dashed #27405f;border-radius:12px;padding:10px;white-space:pre-wrap}
+    a{color:#8ab4ff;text-decoration:none}
+  </style>
+</head>
+<body>
+  <h1>Lens Testnet • Basit Deployer</h1>
+  <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+    <span class="pill">Cüzdan: <span id="addr">—</span></span>
+    <span class="pill">Ağ: <span id="net">—</span></span>
+    <button id="btnConnect" class="btn acc">🦊 MetaMask’a Bağlan</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3 style="margin:0 0 8px">ERC20 (Token) Deploy</h3>
+      <label>Ad (name)</label><input id="t_name" value="Lamumu Token">
+      <label>Sembol (symbol)</label><input id="t_symbol" value="MILK">
+      <label>Ondalık (decimals)</label><input id="t_decimals" type="number" value="18">
+      <label>İlk Arz (initialSupply)</label><input id="t_supply" type="number" value="1000000">
+      <div style="margin-top:10px;display:flex;justify-content:flex-end">
+        <button id="btnDeployToken" class="btn">🚀 Token Deploy</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 8px">NFT (ERC721-demo) Deploy</h3>
+      <label>Ad (name)</label><input id="n_name" value="Lamumu NFT">
+      <label>Sembol (symbol)</label><input id="n_symbol" value="LMU">
+      <div style="margin-top:10px;display:flex;justify-content:flex-end">
+        <button id="btnDeployNFT" class="btn">🚀 NFT Deploy</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <label>Log</label>
+    <div id="log" class="log">Hazır.</div>
+    <div style="margin-top:8px;color:#9bb1cf">
+      Explorer: <a target="_blank" href="https://explorer.testnet.lens.xyz">explorer.testnet.lens.xyz</a>
+    </div>
+  </div>
+
+<script>
+/* ===== helpers ===== */
+const $ = (id)=>document.getElementById(id);
+const log = (m)=>{ const el=$("log"); el.textContent += (el.textContent? "\n":"") + m; el.scrollTop = el.scrollHeight; };
+
+/* ===== Lens ağ sabitleri ===== */
+const LENS = {
+  chainIdHex: "0x90f7", // 37111
+  chainName: "Lens Chain Testnet",
+  rpcUrls: ["https://rpc.testnet.lens.xyz"],
+  nativeCurrency: { name: "GRASS", symbol: "GRASS", decimals: 18 },
+  blockExplorerUrls: ["https://explorer.testnet.lens.xyz"]
+};
+
+/* ===== durum ===== */
+let provider, signer;
+
+/* ===== doğru sağlayıcıyı seç (MetaMask) ===== */
+function getInjectedProvider() {
+  const eth = window.ethereum;
+  if (!eth) return null;
+  if (eth.providers && Array.isArray(eth.providers)) {
+    const mm = eth.providers.find(p => p.isMetaMask);
+    return mm ?? eth.providers[0];
+  }
+  return eth;
+}
+
+/* ===== kontrat kaynakları (import yok, tek dosya) ===== */
+const SRC_TOKEN = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+contract MyToken {
+    string public name; string public symbol; uint8 public decimals; uint256 public totalSupply; address public owner;
+    mapping(address=>uint256) public balanceOf; event Transfer(address indexed from,address indexed to,uint256 value);
+    constructor(string memory _n,string memory _s,uint8 _d,uint256 _supply){ name=_n; symbol=_s; decimals=_d; owner=msg.sender; _mint(msg.sender,_supply); }
+    modifier onlyOwner(){ require(msg.sender==owner,"not owner"); _; }
+    function transfer(address to,uint256 amount) external returns(bool){ require(balanceOf[msg.sender]>=amount,"insufficient"); unchecked{balanceOf[msg.sender]-=amount; balanceOf[to]+=amount;} emit Transfer(msg.sender,to,amount); return true; }
+    function mint(address to,uint256 amount) external onlyOwner{ _mint(to,amount); }
+    function _mint(address to,uint256 amount) internal { totalSupply+=amount; balanceOf[to]+=amount; emit Transfer(address(0),to,amount); }
+}`;
+const SRC_NFT = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+contract MyNFT {
+    string public name; string public symbol; address public owner; uint256 public nextId;
+    mapping(uint256=>address) public ownerOf; mapping(address=>uint256) public balanceOf;
+    event Transfer(address indexed from,address indexed to,uint256 indexed tokenId);
+    constructor(string memory _n,string memory _s){ name=_n; symbol=_s; owner=msg.sender; }
+    modifier onlyOwner(){ require(msg.sender==owner,"not owner"); _; }
+    function mint(address to) external onlyOwner returns(uint256 id){ id=++nextId; ownerOf[id]=to; balanceOf[to]+=1; emit Transfer(address(0),to,id); }
+    function transfer(address to,uint256 tokenId) external { require(ownerOf[tokenId]==msg.sender,"not owner"); ownerOf[tokenId]=to; balanceOf[msg.sender]-=1; balanceOf[to]+=1; emit Transfer(msg.sender,to,tokenId); }
+}`;
+
+/* ===== solc hazır mı kontrol et ===== */
+function ensureSolc(){
+  if (!(window.solc && typeof window.solc.compile === "function")) {
+    throw new Error("solc bulunamadı. Lütfen 'solc.min.js' dosyasını index.html ile aynı klasöre koyduğundan emin ol.");
+  }
+}
+
+/* ===== derleme ===== */
+function compile(source, contractName){
+  ensureSolc();
+  const input = {
+    language: "Solidity",
+    sources: { "In.sol": { content: source } },
+    settings: { optimizer:{enabled:true,runs:200}, outputSelection:{"*":{"*":["abi","evm.bytecode.object"]}} }
+  };
+  const output = JSON.parse(solc.compile(JSON.stringify(input)));
+  if (output.errors){
+    const fatal = output.errors.find(e=>e.severity==="error");
+    const msgs = output.errors.map(e=>e.formattedMessage).join("\n");
+    if (fatal) throw new Error(msgs); else log(msgs);
+  }
+  const c = output.contracts["In.sol"][contractName];
+  if (!c || !c.evm.bytecode.object) throw new Error("Derleme başarısız (contract yok ya da bytecode boş).");
+  return { abi: c.abi, bytecode: "0x"+c.evm.bytecode.object };
+}
+
+/* ===== ağ + cüzdan ===== */
+async function addOrSwitchLens(injected){
+  const current = await injected.request({ method:"eth_chainId" });
+  if (current !== LENS.chainIdHex){
+    try{
+      await injected.request({ method:"wallet_switchEthereumChain", params:[{ chainId: LENS.chainIdHex }] });
+    }catch(e){
+      if (e && e.code === 4902){
+        await injected.request({ method:"wallet_addEthereumChain", params:[LENS] });
+      } else { throw e; }
+    }
+  }
+}
+async function connect(){
+  const injected = getInjectedProvider();
+  if (!injected){
+    log("❌ MetaMask yok. file:// açıyorsan: eklentide 'Dosya URL' iznini aç YA DA http://localhost üzerinden aç.");
+    return;
+  }
+  await injected.request({ method:"eth_requestAccounts" });
+  await addOrSwitchLens(injected);
+
+  provider = new ethers.BrowserProvider(injected, "any");
+  signer = await provider.getSigner();
+  const addr = await signer.getAddress();
+  const net = await provider.getNetwork();
+
+  $("addr").textContent = addr.slice(0,6)+"…"+addr.slice(-4);
+  $("net").textContent = String(net.chainId);
+  log(`✅ Bağlandı: ${addr} · Ağ: ${net.chainId}`);
+}
+$("btnConnect").onclick = async ()=>{ try{ await connect(); }catch(e){ log("Bağlantı hatası: "+e.message); } };
+
+/* ===== deploy helper ===== */
+async function ensureSigner(){ if (!signer) await connect(); return signer; }
+async function deploy(source, contractName, args){
+  await ensureSigner();
+  log("⚒️ Derleniyor…");
+  const {abi, bytecode} = compile(source, contractName);
+  log("🚀 Deploy başlıyor… MetaMask onayı ver.");
+  const factory = new ethers.ContractFactory(abi, bytecode, signer);
+  const contract = await factory.deploy(...args);
+  log("⏳ Tx: "+contract.deploymentTransaction().hash);
+  await contract.waitForDeployment();
+  const address = await contract.getAddress();
+  log(`✅ Adres: ${address}
+🔎 Tx: https://explorer.testnet.lens.xyz/tx/${contract.deploymentTransaction().hash}
+🔎 Contract: https://explorer.testnet.lens.xyz/address/${address}`);
+}
+
+/* ===== butonlar ===== */
+$("btnDeployToken").onclick = async ()=>{
+  try{
+    const name = $("t_name").value.trim();
+    const symbol = $("t_symbol").value.trim();
+    const decimals = parseInt($("t_decimals").value,10);
+    const supply = BigInt($("t_supply").value || "0");
+    if (!name || !symbol) throw new Error("Ad ve sembol zorunlu.");
+    await deploy(SRC_TOKEN, "MyToken", [name, symbol, decimals, supply]);
+  }catch(e){ log("❌ Token deploy hatası: "+e.message); }
+};
+$("btnDeployNFT").onclick = async ()=>{
+  try{
+    const name = $("n_name").value.trim();
+    const symbol = $("n_symbol").value.trim();
+    if (!name || !symbol) throw new Error("Ad ve sembol zorunlu.");
+    await deploy(SRC_NFT, "MyNFT", [name, symbol]);
+  }catch(e){ log("❌ NFT deploy hatası: "+e.message); }
+};
+</script>
+</body>
+</html>
